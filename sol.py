@@ -78,6 +78,64 @@ class FulminatingFarmland:
         self.rearanged_distance = self.calculate_distance(rearanging)
 
 
+class FoggyForest:
+    def __init__(self):
+        self.visibility = None
+        self.num_squares = 0
+        self.rotated_num_squares = 0
+
+    def read_file(self):
+        with open("puzzles/day3", "r") as f:
+            self.fog_data = f.read().splitlines()
+
+    def calculate_squares(self):
+        self.read_file()
+        x = len(self.fog_data)
+        y = len(self.fog_data[0])
+        for i in range(x):
+            for j in range(y):
+                if self.fog_data[i][j] == '#':
+                    max_d_x = x - i
+                    max_d_y = y - j
+                    max_d = min(max_d_x, max_d_y)
+                    for d in range(1, max_d):
+                        if self.fog_data[i + d][j] == '#' and self.fog_data[i][j + d] == '#' and self.fog_data[i + d][j + d] == '#':
+                            self.num_squares += 1
+
+    def calculate_rotated_squares(self):
+        self.read_file()
+        x = len(self.fog_data)
+        y = len(self.fog_data[0])
+
+        points = [
+            (r, c)
+            for r in range(x)
+            for c in range(y)
+            if self.fog_data[r][c] == '#'
+        ]
+
+        seen_squares = set()
+        n = len(points)
+
+        for i in range(n):
+            r1, c1 = points[i]
+            for j in range(i + 1, n):
+                r2, c2 = points[j]
+
+                dr = r2 - r1
+                dc = c2 - c1
+
+                for pr, pc in ((-dc, dr), (dc, -dr)):
+                    r3, c3 = r1 + pr, c1 + pc
+                    r4, c4 = r2 + pr, c2 + pc
+                    if 0 <= r3 < x and 0 <= c3 < y and 0 <= r4 < x and 0 <= c4 < y:
+                        if self.fog_data[r3][c3] == '#' and self.fog_data[r4][c4] == '#':
+                            square = tuple(sorted([(r1, c1), (r2, c2), (r3, c3), (r4, c4)]))
+                            if square not in seen_squares:
+                                seen_squares.add(square)
+                                self.rotated_num_squares += 1
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -90,6 +148,12 @@ def __main__():
     print(f"Measured travel distance is : {fulminating_farmland.total_distance}")
     fulminating_farmland.measure_rearanged_travel_distance()
     print(f"Measured rearanged travel distance is : {fulminating_farmland.rearanged_distance}")
+
+    foggy_forest = FoggyForest()
+    foggy_forest.calculate_squares()
+    print(f"Number of squares with fog: {foggy_forest.num_squares}")
+    foggy_forest.calculate_rotated_squares()
+    print(f"Number of rotated squares with fog: {foggy_forest.rotated_num_squares}")
 
 
 if __name__ == "__main__":
