@@ -136,6 +136,69 @@ class FoggyForest:
                                 self.rotated_num_squares += 1
 
 
+class PeriliousPier:
+    def __init__(self):
+        self.barcodes = None
+        self.number_of_instructions = 0
+        self.single_instruction = 0
+
+    def read_file(self):
+        with open("puzzles/day4", "r") as f:
+            self.barcodes = f.read().splitlines()
+
+    def calculate_number_of_instructions(self):
+        self.read_file()
+        minimums = []
+
+        for line in self.barcodes:
+            barc = line.strip()
+            N = len(barc)
+            if N == 0:
+                continue
+
+            for L in range(1, N + 1):
+                bucket = {}
+                conflict = False
+
+                for i, c in enumerate(barc):
+                    if c == '?':
+                        continue
+                    r = i % L
+                    if r not in bucket:
+                        bucket[r] = c
+                    elif bucket[r] != c:
+                        conflict = True
+                        break
+
+                if not conflict:
+                    minimums.append(L)
+                    break
+
+        self.number_of_instructions = sum(minimums)
+
+    def single_instruction_count(self):
+        barcode = ''.join(self.barcodes)
+        N = len(barcode)
+
+        for L in range(1, N + 1):
+            bucket = {}
+            conflict = False
+
+            for i, c in enumerate(barcode):
+                if c == '?':
+                    continue
+                r = i % L
+                if r not in bucket:
+                    bucket[r] = c
+                elif bucket[r] != c:
+                    conflict = True
+                    break
+
+            if not conflict:
+                self.single_instruction = L
+                break
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -154,6 +217,12 @@ def __main__():
     print(f"Number of squares with fog: {foggy_forest.num_squares}")
     foggy_forest.calculate_rotated_squares()
     print(f"Number of rotated squares with fog: {foggy_forest.rotated_num_squares}")
+
+    perilious_pier = PeriliousPier()
+    perilious_pier.calculate_number_of_instructions()
+    print(f"Minimum number of instructions: {perilious_pier.number_of_instructions}")
+    perilious_pier.single_instruction_count()
+    print(f"Single instruction count: {perilious_pier.single_instruction}")
 
 
 if __name__ == "__main__":
