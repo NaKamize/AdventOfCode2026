@@ -199,6 +199,93 @@ class PeriliousPier:
                 break
 
 
+class RhytmicFactory:
+    def __init__(self):
+        self.available_buttons = None
+        self.sum_three_presses = 0
+        self.sum_of_any_number_of_presses = 0
+
+    def read_input(self):
+        with open("puzzles/day5", "r") as f:
+            self.available_buttons = f.read()
+
+    def apply_operation(self, num: int, op: str) -> int:
+        match op:
+            case '[2]':
+                if num == 0:
+                    return 2
+                return int(str(num) + '2')
+            case '[9]':
+                if num == 0:
+                    return 9
+                return int(str(num) + '9')
+            case '[bksp]':
+                if num == 0:
+                    return 0
+                return int(str(num)[:-1]) if len(str(num)) > 1 else 0
+            case '[0->4]':
+                if num == 0:
+                    return 4
+                nums: list[str] = list(str(num))
+                for i, n in enumerate(nums):
+                    if n == '0':
+                        nums[i] = '4'
+                num = int(''.join(nums))
+                return num
+            case '[*9]':
+                return int(num) * 9
+            case '[/2]':
+                return int(num) // 2
+            case '[oct]':
+                return int(oct(num)[2:])
+            case '[*6]':
+                return num * 6
+            case '[1->9]':
+                nums: list[str] = list(str(num))
+                for i, n in enumerate(nums):
+                    if n == '1':
+                        nums[i] = '9'
+                num = int(''.join(nums))
+                return num
+            case _:
+                return 0
+
+    def calculate_sum_three_presses(self):
+        self.read_input()
+        depth = 3
+        numbers = {0}
+        operation_list = self.available_buttons.split(' ')
+        print(operation_list)
+        for _ in range(1, depth + 1):
+            operation_results = set()
+            for op in operation_list:
+                for num in list(numbers):
+                    result = self.apply_operation(num, op)
+                    print(f"Applying operation {op} to {num} gives {result}")
+                    operation_results.add(result)
+            numbers.update(operation_results)
+        print(numbers)
+        self.sum_three_presses = sum(numbers)
+
+    def calculate_sum_any_number_of_presses(self):
+        self.read_input()
+        prev_numbers = set()
+        numbers = {0}
+        operation_list = self.available_buttons.split(' ')
+        while numbers != prev_numbers:
+            prev_numbers = numbers.copy()
+            operation_results = set()
+            for op in operation_list:
+                for num in list(numbers):
+                    result = self.apply_operation(num, op)
+                    if len(str(result)) > 4:
+                        continue
+                    operation_results.add(result)
+            numbers.update(operation_results)
+        print(numbers)
+        self.sum_of_any_number_of_presses = sum(numbers)
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -223,6 +310,12 @@ def __main__():
     print(f"Minimum number of instructions: {perilious_pier.number_of_instructions}")
     perilious_pier.single_instruction_count()
     print(f"Single instruction count: {perilious_pier.single_instruction}")
+
+    rhythmic_factory = RhytmicFactory()
+    rhythmic_factory.calculate_sum_three_presses()
+    print(f"Sum of three presses: {rhythmic_factory.sum_three_presses}")
+    rhythmic_factory.calculate_sum_any_number_of_presses()
+    print(f"Sum of any number of presses: {rhythmic_factory.sum_of_any_number_of_presses}")
 
 
 if __name__ == "__main__":
