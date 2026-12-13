@@ -1,4 +1,4 @@
-from collections import Counter
+from collections import Counter, deque
 import math
 
 
@@ -264,7 +264,6 @@ class RhytmicFactory:
                     print(f"Applying operation {op} to {num} gives {result}")
                     operation_results.add(result)
             numbers.update(operation_results)
-        print(numbers)
         self.sum_three_presses = sum(numbers)
 
     def calculate_sum_any_number_of_presses(self):
@@ -282,8 +281,173 @@ class RhytmicFactory:
                         continue
                     operation_results.add(result)
             numbers.update(operation_results)
-        print(numbers)
         self.sum_of_any_number_of_presses = sum(numbers)
+
+
+class GraphNode:
+    def __init__(self, value: int):
+        self.value = value
+        self.adj: list[GraphNode] = []
+        self.coords_2026 = None
+
+
+class ObscuredAirfield:
+    ORIENTATION_ANCHORS = {
+        1: (47, 30),
+        2: (29, 59),
+        3: (56, 35),
+    }
+    TARGET_LIGHT = 2026
+
+    def __init__(self):
+        self.manual = None
+        self.middle_number = None
+        self.coords_2026 = None
+        self.graph: dict[int, GraphNode] = {}
+        self.grid_coords: dict[int, tuple[int, int]] = {}
+
+    def read_input(self):
+        with open("puzzles/day6") as f:
+            self.manual = f.read().splitlines()
+
+    def build_graph(self):
+        if self.graph:
+            return
+
+        self.read_input()
+        for line in self.manual:
+            value_str, neighbors_str = line.split('-')
+            value = int(value_str)
+            neighbors = neighbors_str.split(',')
+
+            if value not in self.graph:
+                self.graph[value] = GraphNode(value)
+
+            for n in neighbors:
+                n_val = int(n)
+                if n_val not in self.graph:
+                    self.graph[n_val] = GraphNode(n_val)
+
+                if self.graph[n_val] not in self.graph[value].adj:
+                    self.graph[value].adj.append(self.graph[n_val])
+
+                if self.graph[value] not in self.graph[n_val].adj:
+                    self.graph[n_val].adj.append(self.graph[value])
+
+    def _bfs_distances(self, start: int) -> dict[int, int]:
+        queue = deque([start])
+        distances = {start: 0}
+
+        while queue:
+            node = queue.popleft()
+            for neighbor in self.graph[node].adj:
+                n_val = neighbor.value
+                if n_val not in distances:
+                    distances[n_val] = distances[node] + 1
+                    queue.append(n_val)
+
+        return distances
+
+    def _build_grid_coordinates(self):
+        if self.grid_coords:
+            return self.grid_coords
+
+        self.build_graph()
+        corners = [node_id for node_id, node in self.graph.items() if len(node.adj) == 2]
+        if len(corners) != 4:
+            raise ValueError("Expected exactly 4 corner lights.")
+
+        origin = min(corners)
+        dist_origin = self._bfs_distances(origin)
+        side_length = min(dist_origin[corner] for corner in corners if corner != origin)
+        axis_corners = sorted(corner for corner in corners if dist_origin[corner] == side_length)
+        if len(axis_corners) != 2:
+            raise ValueError("Could not determine two adjacent corner lights.")
+
+        dist_x = self._bfs_distances(axis_corners[0])
+        dist_y = self._bfs_distances(axis_corners[1])
+
+        for node_id in self.graph:
+            x_twice = dist_origin[node_id] - dist_x[node_id] + side_length
+            y_twice = dist_origin[node_id] - dist_y[node_id] + side_length
+
+            if x_twice % 2 != 0 or y_twice % 2 != 0:
+                raise ValueError(f"Node {node_id} does not map to integer grid coordinates.")
+
+            self.grid_coords[node_id] = (x_twice // 2, y_twice // 2)
+
+        return self.grid_coords
+
+    def find_middle_number(self):
+        coords = self._build_grid_coordinates()
+        n = math.isqrt(len(self.graph))
+        if n * n != len(self.graph):
+            raise ValueError("Graph does not form a square grid.")
+        if n % 2 == 0:
+            raise ValueError("Grid has no single middle light.")
+
+        middle = n // 2
+        for node_id, (x, y) in coords.items():
+            if x == middle and y == middle:
+                self.middle_number = node_id
+                return
+
+        raise ValueError("Middle light was not found.")
+
+    def _build_world_converter(self):
+        coords = self._build_grid_coordinates()
+        required_ids = (1, 2, 3)
+        if any(node_id not in coords for node_id in required_ids):
+            raise ValueError("Missing one of anchor lights: 1, 2, 3.")
+
+        transformations = (
+            ((1, 0), (0, 1)),
+            ((1, 0), (0, -1)),
+            ((-1, 0), (0, 1)),
+            ((-1, 0), (0, -1)),
+            ((0, 1), (1, 0)),
+            ((0, 1), (-1, 0)),
+            ((0, -1), (1, 0)),
+            ((0, -1), (-1, 0)),
+        )
+
+        def apply_transform(point: tuple[int, int], matrix: tuple[tuple[int, int], tuple[int, int]]):
+            x, y = point
+            (a, b), (c, d) = matrix
+            return a * x + b * y, c * x + d * y
+
+        local_1 = coords[1]
+        world_1 = self.ORIENTATION_ANCHORS[1]
+
+        for matrix in transformations:
+            tx1, ty1 = apply_transform(local_1, matrix)
+            shift_x = world_1[0] - tx1
+            shift_y = world_1[1] - ty1
+
+            match_anchors = True
+            for anchor_id in (2, 3):
+                tx, ty = apply_transform(coords[anchor_id], matrix)
+                wx, wy = tx + shift_x, ty + shift_y
+                if (wx, wy) != self.ORIENTATION_ANCHORS[anchor_id]:
+                    match_anchors = False
+                    break
+
+            if not match_anchors:
+                continue
+
+            def to_world(node_id: int):
+                if node_id not in coords:
+                    raise ValueError(f"Light {node_id} was not found in the graph.")
+                tx, ty = apply_transform(coords[node_id], matrix)
+                return tx + shift_x, ty + shift_y
+
+            return to_world
+
+        raise ValueError("Could not determine grid orientation from lights 1, 2, 3.")
+
+    def find_coords_for_2026(self):
+        to_world = self._build_world_converter()
+        self.coords_2026 = to_world(self.TARGET_LIGHT)
 
 
 def __main__():
@@ -316,6 +480,12 @@ def __main__():
     print(f"Sum of three presses: {rhythmic_factory.sum_three_presses}")
     rhythmic_factory.calculate_sum_any_number_of_presses()
     print(f"Sum of any number of presses: {rhythmic_factory.sum_of_any_number_of_presses}")
+
+    obscured_airfield = ObscuredAirfield()
+    obscured_airfield.find_middle_number()
+    print(f"Middle number is : {obscured_airfield.middle_number}")
+    obscured_airfield.find_coords_for_2026()
+    print(f"Coordinates of light 2026 are : {obscured_airfield.coords_2026}")
 
 
 if __name__ == "__main__":
