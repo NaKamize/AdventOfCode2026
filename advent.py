@@ -450,6 +450,105 @@ class ObscuredAirfield:
         self.coords_2026 = to_world(self.TARGET_LIGHT)
 
 
+class MoveOperation:
+    def __init__(self):
+        self.node = None
+        self.num_position = None
+        self.node_position = None
+        self.dependency = None
+        self.from_pos = None
+        self.known_position = None
+
+
+class LavaFlows:
+    def __init__(self):
+        self.shovel_coords = None
+        self.plan = []
+
+    def read_plan(self):
+        input = None
+        with open("puzzles/day7", "r") as f:
+            input = f.read().splitlines()
+        for line in input:
+            inst, dep = line.split(' is')
+            if 'at' in dep:
+                x, y = dep.split('at')[1].split(',')
+                move_op = MoveOperation()
+                move_op.node = inst
+                move_op.num_position = (int(x), int(y))
+                move_op.dependency = 'at'
+                self.plan.append(move_op)
+            elif 'between' in dep:
+                point_a, point_b = dep.split('between')[1].split('and')
+                move_op = MoveOperation()
+                move_op.node = inst
+                move_op.node_position = (point_a.strip(), point_b.strip())
+                move_op.dependency = 'between'
+                self.plan.append(move_op)
+            elif 'from' in dep:
+                x, y = dep.split('from')[0].split(',')
+                move_op = MoveOperation()
+                move_op.node = inst
+                move_op.num_position = (int(x), int(y))
+                move_op.dependency = 'from'
+                move_op.from_pos = dep.split('from')[1].strip()
+                self.plan.append(move_op)
+
+    def get_node(self, node_name):
+        for move_op in self.plan:
+            if move_op.node == node_name:
+                return move_op
+        return None
+
+    def find_shovel_coords(self):
+        self.read_plan()
+        shovel_start = self.get_node("SHOVEL")
+        if shovel_start is None:
+            return None
+
+        resolved = {}
+        visited = []
+        open_positions = [(shovel_start, False)]
+
+        while open_positions:
+            current, expanded = open_positions.pop()
+            if current is None:
+                continue
+
+            if current.node in resolved:
+                continue
+
+            if current.dependency == "at":
+                resolved[current.node] = current.num_position
+                visited.append(current)
+                print(f'At node with "at" dependency: {current.node} -> {current.num_position}')
+
+            elif not expanded:
+                open_positions.append((current, True))
+                if current.dependency == "from":
+                    print(f'Moving from current node: {current.node}, to {current.from_pos}')
+                    open_positions.append((self.get_node(current.from_pos), False))
+                elif current.dependency == "between":
+                    print(f'At the node with "between" dependency: {current.node}')
+                    open_positions.append((self.get_node(current.node_position[1]), False))
+                    open_positions.append((self.get_node(current.node_position[0]), False))
+
+            else:
+                if current.dependency == "from":
+                    sx, sy = resolved[current.from_pos]
+                    dx, dy = current.num_position
+                    resolved[current.node] = (sx + dx, sy + dy)
+                elif current.dependency == "between":
+                    ax, ay = resolved[current.node_position[0]]
+                    bx, by = resolved[current.node_position[1]]
+                    resolved[current.node] = ((ax + bx) // 2, (ay + by) // 2)
+                visited.append(current)
+
+        self.shovel_coords = resolved.get("SHOVEL")
+        return self.shovel_coords
+
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -486,6 +585,10 @@ def __main__():
     print(f"Middle number is : {obscured_airfield.middle_number}")
     obscured_airfield.find_coords_for_2026()
     print(f"Coordinates of light 2026 are : {obscured_airfield.coords_2026}")
+
+    lava_flows = LavaFlows()
+    lava_flows.find_shovel_coords()
+    print(f"Shovel coordinates are : {lava_flows.shovel_coords}")
 
 
 if __name__ == "__main__":
