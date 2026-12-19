@@ -1,4 +1,5 @@
-from collections import Counter, deque
+from collections import Counter, deque, namedtuple
+from z3 import Or, Real, Solver, sat, unsat
 import math
 
 
@@ -450,6 +451,9 @@ class ObscuredAirfield:
         self.coords_2026 = to_world(self.TARGET_LIGHT)
 
 
+Location = namedtuple("Location", "x y")
+
+
 class MoveOperation:
     def __init__(self):
         self.node = None
@@ -461,37 +465,45 @@ class MoveOperation:
 
 
 class LavaFlows:
-    def __init__(self):
+    def __init__(self, filepath="puzzles/day7"):
+        self.filepath = filepath
         self.shovel_coords = None
+        self.x_coords = None
         self.plan = []
 
     def read_plan(self):
-        input = None
-        with open("puzzles/day7", "r") as f:
-            input = f.read().splitlines()
-        for line in input:
-            inst, dep = line.split(' is')
-            if 'at' in dep:
-                x, y = dep.split('at')[1].split(',')
+        self.plan = []
+        with open(self.filepath, "r") as f:
+            lines = f.read().splitlines()
+
+        for line in lines:
+            if not line.strip():
+                continue
+            inst, dep = line.split(" is", 1)
+            inst = inst.strip()
+
+            if "at" in dep:
+                x, y = dep.split("at", 1)[1].split(",")
                 move_op = MoveOperation()
                 move_op.node = inst
                 move_op.num_position = (int(x), int(y))
-                move_op.dependency = 'at'
+                move_op.dependency = "at"
                 self.plan.append(move_op)
-            elif 'between' in dep:
-                point_a, point_b = dep.split('between')[1].split('and')
+            elif "between" in dep:
+                point_a, point_b = dep.split("between", 1)[1].split("and")
                 move_op = MoveOperation()
                 move_op.node = inst
                 move_op.node_position = (point_a.strip(), point_b.strip())
-                move_op.dependency = 'between'
+                move_op.dependency = "between"
                 self.plan.append(move_op)
-            elif 'from' in dep:
-                x, y = dep.split('from')[0].split(',')
+            elif "from" in dep:
+                offset, src = dep.split("from", 1)
+                x, y = offset.split(",")
                 move_op = MoveOperation()
                 move_op.node = inst
                 move_op.num_position = (int(x), int(y))
-                move_op.dependency = 'from'
-                move_op.from_pos = dep.split('from')[1].strip()
+                move_op.dependency = "from"
+                move_op.from_pos = src.strip()
                 self.plan.append(move_op)
 
     def get_node(self, node_name):
@@ -501,7 +513,8 @@ class LavaFlows:
         return None
 
     def find_shovel_coords(self):
-        self.read_plan()
+        if not self.plan:
+            self.read_plan()
         shovel_start = self.get_node("SHOVEL")
         if shovel_start is None:
             return None
@@ -547,6 +560,71 @@ class LavaFlows:
         self.shovel_coords = resolved.get("SHOVEL")
         return self.shovel_coords
 
+    @staticmethod
+    def _fmt_real(val):
+        if val.is_int():
+            return str(val.as_long())
+        return str(val)
+
+    def _collect_locations(self):
+        names = set()
+        for op in self.plan:
+            if op.node:
+                names.add(op.node)
+            if op.dependency == "from" and op.from_pos:
+                names.add(op.from_pos)
+            elif op.dependency == "between" and op.node_position:
+                names.update(op.node_position)
+        return names
+
+    def solve_instructions(self, target="X"):
+        if not self.plan:
+            self.read_plan()
+
+        locations = self._collect_locations()
+        location_var = {
+            name: Location(Real(f"{name}_x"), Real(f"{name}_y"))
+            for name in locations
+        }
+
+        s = Solver()
+
+        for loc in location_var.values():
+            s.add(loc.x >= 0, loc.y >= 0)
+
+        for op in self.plan:
+            loc = location_var[op.node]
+            if op.dependency == "at":
+                s.add(loc.x == op.num_position[0], loc.y == op.num_position[1])
+            elif op.dependency == "from":
+                src = location_var[op.from_pos]
+                s.add(loc.x == src.x + op.num_position[0])
+                s.add(loc.y == src.y + op.num_position[1])
+            elif op.dependency == "between":
+                a = location_var[op.node_position[0]]
+                b = location_var[op.node_position[1]]
+                s.add(2 * loc.x == a.x + b.x)
+                s.add(2 * loc.y == a.y + b.y)
+
+        if s.check() != sat:
+            print("No solution found.")
+            return None, False
+
+        m = s.model()
+        tx, ty = location_var[target].x, location_var[target].y
+        vx = m.eval(tx)
+        vy = m.eval(ty)
+
+        s.push()
+        s.add(Or(tx != vx, ty != vy))
+        is_unique = (s.check() == unsat)
+        s.pop()
+
+        coord = f"{self._fmt_real(vx)},{self._fmt_real(vy)}"
+        if target == "X":
+            self.x_coords = coord
+        return coord, is_unique
+
 
 
 def __main__():
@@ -589,6 +667,8 @@ def __main__():
     lava_flows = LavaFlows()
     lava_flows.find_shovel_coords()
     print(f"Shovel coordinates are : {lava_flows.shovel_coords}")
+    x, y = lava_flows.solve_instructions()
+    print(f"Coordinates of light 2026 are : {x},{y}")
 
 
 if __name__ == "__main__":
