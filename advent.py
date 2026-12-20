@@ -626,6 +626,51 @@ class LavaFlows:
         return coord, is_unique
 
 
+class WordPass:
+    def __init__(self, filepath="puzzles/day8"):
+        self.filepath = filepath
+        self.password = None
+        self.password_seed = None
+        self.password_start = None
+        self.password_length = None
+
+    def read_plan(self):
+        lines = None
+        with open(self.filepath, "r") as f:
+            lines = f.read().splitlines()
+        self.password_seed = lines[0].split(": ")[1]
+        self.password_start = int(lines[1].split(":")[1])
+        self.password_length = int(lines[2].split(":")[1])
+
+    def decode_password(self):
+        N = 0
+        string = self.password_seed
+
+        while len(string) < self.password_start + self.password_length:
+            suffix = reversed(string[N:(2*N) + 1])
+            string += "".join(suffix)
+            N += 1
+        self.password = string[self.password_start - 1: (self.password_start + self.password_length) - 1]
+
+    def letter_at(self, p: int) -> str:
+        s = len(self.password_seed)
+
+        while p >= s:
+            t = p - s
+            k = math.sqrt(8 * t + 1) - 1
+            k = k // 2
+            while (k > 1 and ((k - 1) * k) / 2 > t):
+                k -= 1
+            while ((k * (k + 1)) / 2 <= t):
+                k += 1
+            offset = t - (k * (k - 1)) // 2
+            p = 2 * k - 2 - offset
+        return self.password_seed[int(p)]
+
+    def decode_long_password(self):
+        self.password_start += 100_000_000_000_000
+        self.password = "".join(self.letter_at(self.password_start - 1 + i) for i in range(self.password_length))
+
 
 def __main__():
     dusty_shed = DustyShed()
@@ -669,6 +714,13 @@ def __main__():
     print(f"Shovel coordinates are : {lava_flows.shovel_coords}")
     x, y = lava_flows.solve_instructions()
     print(f"Coordinates of light 2026 are : {x},{y}")
+
+    password_decoder = WordPass()
+    password_decoder.read_plan()
+    password_decoder.decode_password()
+    print(f"Decoded password is : {password_decoder.password}")
+    password_decoder.decode_long_password()
+    print(f"Decoded long password is : {password_decoder.password}")
 
 
 if __name__ == "__main__":
