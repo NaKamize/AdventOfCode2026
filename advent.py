@@ -1,4 +1,6 @@
 from collections import Counter, deque, namedtuple
+from copy import deepcopy
+from dataclasses import dataclass
 from z3 import Or, Real, Solver, sat, unsat
 import math
 
@@ -672,6 +674,345 @@ class WordPass:
         self.password = "".join(self.letter_at(self.password_start - 1 + i) for i in range(self.password_length))
 
 
+class MainboardTraces:
+    DIRS: dict[str, tuple[int, int]] = {
+        "N": (-1, 0),
+        "S": (1, 0),
+        "E": (0, 1),
+        "W": (0, -1),
+    }
+    DIR_INDEX: dict[str, int] = {"N": 0, "S": 1, "E": 2, "W": 3}
+    OPPOSITE: dict[str, str] = {"N": "S", "S": "N", "E": "W", "W": "E"}
+
+    TILE_CONNECTIONS: dict[str, set[str]] = {
+        "|": {"N", "S"},
+        "-": {"E", "W"},
+        "F": {"S", "E"},
+        "7": {"S", "W"},
+        "L": {"N", "E"},
+        "J": {"N", "W"},
+    }
+    CONNECTIONS_TO_TILE: dict[frozenset[str], str] = {
+        frozenset(v): k for k, v in TILE_CONNECTIONS.items()
+    }
+    BASE_PRINT_TIME: dict[str, int] = {
+        "|": 2,
+        "-": 3,
+        "F": 5,
+        "7": 7,
+        "L": 11,
+        "J": 13,
+    }
+
+    def __init__(self, filepath: str = "puzzles/day9"):
+        self.filepath = filepath
+        self.lines: list[str] = []
+        self.kinds: list[list[str]] = []
+        self.sides: list[list[list[bool | None]]] = []
+        self.active_cells: list[tuple[int, int]] = []
+        self.part1_board: list[str] = []
+        self.part1_time: int | None = None
+        self.part2_board: list[str] = []
+        self.part2_time: int | None = None
+
+    def read_board(self) -> None:
+        with open(self.filepath, "r", encoding="utf-8") as f:
+            self.lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+        self.kinds, self.sides = self._build_state(self.lines)
+        self.active_cells = [
+            (r, c)
+            for r, row in enumerate(self.kinds)
+            for c, ch in enumerate(row)
+            if ch != "#"
+        ]
+
+    def _build_state(
+        self, lines: list[str]
+    ) -> tuple[list[list[str]], list[list[list[bool | None]]]]:
+        rows, cols = len(lines), len(lines[0])
+        kinds = [list(line) for line in lines]
+        sides: list[list[list[bool | None]]] = [
+            [[None, None, None, None] for _ in range(cols)] for _ in range(rows)
+        ]
+
+        for r in range(rows):
+            for c in range(cols):
+                ch = kinds[r][c]
+                for d, (dr, dc) in self.DIRS.items():
+                    idx = self.DIR_INDEX[d]
+                    nr, nc = r + dr, c + dc
+                    if (
+                        ch == "#"
+                        or not (0 <= nr < rows and 0 <= nc < cols)
+                        or kinds[nr][nc] == "#"
+                    ):
+                        sides[r][c][idx] = False
+                    elif ch in self.TILE_CONNECTIONS:
+                        sides[r][c][idx] = d in self.TILE_CONNECTIONS[ch]
+        return kinds, sides
+
+    @staticmethod
+    def _clone_state(
+        kinds: list[list[str]], sides: list[list[list[bool | None]]]
+    ) -> tuple[list[list[str]], list[list[list[bool | None]]]]:
+        # Rýchlejšie než deepcopy: len 2D zoznamy a 4-prvkové listy
+        k_copy = [row[:] for row in kinds]
+        s_copy = [[cell[:] for cell in row] for row in sides]
+        return k_copy, s_copy
+
+    def _propagate(
+        self, kinds: list[list[str]], sides: list[list[list[bool | None]]]
+    ) -> bool:
+        rows, cols = len(kinds), len(kinds[0])
+        changed = True
+
+        while changed:
+            changed = False
+            for r in range(rows):
+                for c in range(cols):
+                    ch = kinds[r][c]
+                    if ch == "#":
+                        continue
+
+                    cell_sides = sides[r][c]
+
+                    if ch in self.TILE_CONNECTIONS:
+                        expected = self.TILE_CONNECTIONS[ch]
+                        for d, idx in self.DIR_INDEX.items():
+                            target = d in expected
+                            cur = cell_sides[idx]
+                            if cur is None:
+                                cell_sides[idx] = target
+                                changed = True
+                            elif cur != target:
+                                return False
+
+                    open_count = 0
+                    closed_count = 0
+                    for v in cell_sides:
+                        if v is True:
+                            open_count += 1
+                        elif v is False:
+                            closed_count += 1
+
+                    if open_count > 2 or closed_count > 2:
+                        return False
+
+                    if open_count == 2:
+                        for i in range(4):
+                            if cell_sides[i] is None:
+                                cell_sides[i] = False
+                                changed = True
+                    elif closed_count == 2:
+                        for i in range(4):
+                            if cell_sides[i] is None:
+                                cell_sides[i] = True
+                                changed = True
+
+                    if ch == "." and all(v is not None for v in cell_sides):
+                        active = frozenset(
+                            d for d, idx in self.DIR_INDEX.items() if cell_sides[idx] is True
+                        )
+                        if active not in self.CONNECTIONS_TO_TILE:
+                            return False
+                        kinds[r][c] = self.CONNECTIONS_TO_TILE[active]
+                        changed = True
+
+                    for d, (dr, dc) in self.DIRS.items():
+                        nr, nc = r + dr, c + dc
+                        if not (0 <= nr < rows and 0 <= nc < cols):
+                            continue
+                        if kinds[nr][nc] == "#":
+                            continue
+
+                        idx = self.DIR_INDEX[d]
+                        opp_idx = self.DIR_INDEX[self.OPPOSITE[d]]
+                        a = cell_sides[idx]
+                        b = sides[nr][nc][opp_idx]
+
+                        if a is not None and b is None:
+                            sides[nr][nc][opp_idx] = a
+                            changed = True
+                        elif b is not None and a is None:
+                            cell_sides[idx] = b
+                            changed = True
+                        elif a is not None and b is not None and a != b:
+                            return False
+        return True
+
+    def _is_potentially_connected(
+        self, kinds: list[list[str]], sides: list[list[list[bool | None]]]
+    ) -> bool:
+        if not self.active_cells:
+            return True
+
+        rows, cols = len(kinds), len(kinds[0])
+        start = self.active_cells[0]
+        visited = {start}
+        queue = deque([start])
+
+        while queue:
+            r, c = queue.popleft()
+            cell_sides = sides[r][c]
+            for d, (dr, dc) in self.DIRS.items():
+                idx = self.DIR_INDEX[d]
+                if cell_sides[idx] is False:
+                    continue
+                nr, nc = r + dr, c + dc
+                if not (0 <= nr < rows and 0 <= nc < cols):
+                    continue
+                if kinds[nr][nc] == "#":
+                    continue
+                opp_idx = self.DIR_INDEX[self.OPPOSITE[d]]
+                if sides[nr][nc][opp_idx] is False:
+                    continue
+                nxt = (nr, nc)
+                if nxt not in visited:
+                    visited.add(nxt)
+                    queue.append(nxt)
+
+        return len(visited) == len(self.active_cells)
+
+    def _has_premature_cycle(
+        self, kinds: list[list[str]], sides: list[list[list[bool | None]]]
+    ) -> bool:
+        total_active = len(self.active_cells)
+        if total_active == 0:
+            return False
+
+        parent = {pos: pos for pos in self.active_cells}
+        size = {pos: 1 for pos in self.active_cells}
+
+        def find(x: tuple[int, int]) -> tuple[int, int]:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        def union(a: tuple[int, int], b: tuple[int, int]) -> bool:
+            ra, rb = find(a), find(b)
+            if ra == rb:
+                return False
+            if size[ra] < size[rb]:
+                ra, rb = rb, ra
+            parent[rb] = ra
+            size[ra] += size[rb]
+            return True
+
+        rows, cols = len(kinds), len(kinds[0])
+        e_idx = self.DIR_INDEX["E"]
+        s_idx = self.DIR_INDEX["S"]
+
+        for r, c in self.active_cells:
+            cell_sides = sides[r][c]
+            if cell_sides[e_idx] is True and c + 1 < cols and kinds[r][c + 1] != "#":
+                if not union((r, c), (r, c + 1)):
+                    if size[find((r, c))] != total_active:
+                        return True
+            if cell_sides[s_idx] is True and r + 1 < rows and kinds[r + 1][c] != "#":
+                if not union((r, c), (r + 1, c)):
+                    if size[find((r, c))] != total_active:
+                        return True
+        return False
+
+    def _is_valid_single_loop(
+        self, kinds: list[list[str]], sides: list[list[list[bool | None]]]
+    ) -> bool:
+        if not self.active_cells:
+            return True
+
+        visited = set()
+        queue = deque([self.active_cells[0]])
+        visited.add(self.active_cells[0])
+
+        while queue:
+            r, c = queue.popleft()
+            cell_sides = sides[r][c]
+            deg = sum(1 for v in cell_sides if v is True)
+            if deg != 2:
+                return False
+            for d, (dr, dc) in self.DIRS.items():
+                if cell_sides[self.DIR_INDEX[d]] is True:
+                    nxt = (r + dr, c + dc)
+                    if nxt not in visited:
+                        visited.add(nxt)
+                        queue.append(nxt)
+
+        return len(visited) == len(self.active_cells)
+
+    def _valid_shapes(self, cell_sides: list[bool | None]) -> list[str]:
+        shapes: list[str] = []
+        for shape, req in self.TILE_CONNECTIONS.items():
+            ok = True
+            for d, idx in self.DIR_INDEX.items():
+                v = cell_sides[idx]
+                if v is not None and v != (d in req):
+                    ok = False
+                    break
+            if ok:
+                shapes.append(shape)
+        return shapes
+
+    def _search_loop(
+        self, kinds: list[list[str]], sides: list[list[list[bool | None]]]
+    ) -> tuple[list[list[str]], list[list[list[bool | None]]]] | None:
+        if not self._propagate(kinds, sides):
+            return None
+        if not self._is_potentially_connected(kinds, sides):
+            return None
+        if self._has_premature_cycle(kinds, sides):
+            return None
+
+        best_cell: tuple[int, int] | None = None
+        best_options: list[str] | None = None
+
+        for r, c in self.active_cells:
+            if kinds[r][c] == ".":
+                options = self._valid_shapes(sides[r][c])
+                if not options:
+                    return None
+                if best_options is None or len(options) < len(best_options):
+                    best_cell = (r, c)
+                    best_options = options
+                    if len(options) == 1:
+                        break
+
+        if best_cell is None:
+            return (kinds, sides) if self._is_valid_single_loop(kinds, sides) else None
+
+        r, c = best_cell
+        for shape in best_options:
+            k_next, s_next = self._clone_state(kinds, sides)
+            k_next[r][c] = shape
+            solved = self._search_loop(k_next, s_next)
+            if solved is not None:
+                return solved
+        return None
+
+    def _print_time(self, kinds: list[list[str]]) -> int:
+        total = 0
+        for r, row in enumerate(kinds):
+            for c, ch in enumerate(row):
+                if ch in self.BASE_PRINT_TIME:
+                    total += self.BASE_PRINT_TIME[ch] * (1 + r + 1000 * c)
+        return total
+
+    def solve_part1(self) -> int:
+        kinds, sides = self._clone_state(self.kinds, self.sides)
+        self._propagate(kinds, sides)
+        self.part1_board = ["".join(row) for row in kinds]
+        self.part1_time = self._print_time(kinds)
+        return self.part1_time
+
+    def solve_part2(self) -> int:
+        kinds, sides = self._clone_state(self.kinds, self.sides)
+        solved = self._search_loop(kinds, sides)
+        solved_kinds, _ = solved
+        self.part2_board = ["".join(row) for row in solved_kinds]
+        self.part2_time = self._print_time(solved_kinds)
+        return self.part2_time
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -721,6 +1062,14 @@ def __main__():
     print(f"Decoded password is : {password_decoder.password}")
     password_decoder.decode_long_password()
     print(f"Decoded long password is : {password_decoder.password}")
+
+    mainboard_traces = MainboardTraces()
+    mainboard_traces.read_board()
+    mainboard_traces.solve_part1()
+    print(f"Part 1 solution: {mainboard_traces.part1_time}")
+    mainboard_traces.solve_part2()
+    print(f"Part 2 solution: {mainboard_traces.part2_time}")
+
 
 
 if __name__ == "__main__":
