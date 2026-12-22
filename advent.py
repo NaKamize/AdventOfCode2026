@@ -1268,6 +1268,113 @@ class SprawlingWarehouse:
         return self.number_of_locations
 
 
+class UnfathomableWorkshop:
+    DIRS = L, R, U, D = -1, 1, -1000, 1000
+
+    def __init__(self, text=None, path="puzzles/day12"):
+        self.text = text
+        self.path = path
+        self.recs = {}
+        self.muns = {}
+        self.n = 0
+        self.doors = {}
+        self.steps = {}
+        self.result = 0
+
+    @staticmethod
+    def _parse(grid):
+        return {
+            c + r * UnfathomableWorkshop.D: x
+            for r, l in enumerate(grid)
+            for c, x in enumerate(l)
+            if x != "#"
+        }
+
+    def read_plan(self):
+        cls = type(self)
+        if self.text is None:
+            with open(self.path, encoding="utf-8") as f:
+                self.text = f.read()
+
+        chunks = self.text.split('Room "')[1:]
+        self.recs = {}
+        self.muns = {}
+        sizes = set()
+
+        for chunk in chunks:
+            lines = [line.strip() for line in chunk.splitlines() if line.strip()]
+            name = lines[0].rstrip('":')
+            grids = lines[1:]
+            n = len(grids[0])
+            if len(grids) != 2 * n:
+                raise ValueError(
+                    f"Miestnosť {name!r} má {len(grids)} riadkov máp, očakávané je {2 * n}."
+                )
+            sizes.add(n)
+            self.recs[name[0]] = self._parse(grids[:n])
+            self.muns[name[0]] = self._parse(grids[n : 2 * n])
+
+        if len(sizes) != 1:
+            raise ValueError(f"Nejednotná veľkosť miestností: {sizes}")
+        self.n = sizes.pop()
+
+        mid = self.n // 2
+        self.doors = {
+            cls.L: mid * cls.D,
+            cls.R: mid * cls.D + (self.n - 1),
+            cls.U: mid,
+            cls.D: (self.n - 1) * cls.D + mid,
+        }
+
+        missing = [
+            (kind, room_name, d, p)
+            for kind, rooms in (("recs", self.recs), ("muns", self.muns))
+            for room_name, grid in rooms.items()
+            for d, p in self.doors.items()
+            if p not in grid and (p + d) not in grid
+        ]
+        if missing:
+            raise ValueError(f"Chýbajúce dvere: {missing[:10]}")
+
+    def _flatten(self, room, direction):
+        dist = {}
+        todo = [(self.doors[direction], direction, 0)]
+
+        for pos, d, cost in todo:
+            if (pos, d) in dist:
+                continue
+            dist[(pos, d)] = cost
+            if pos in room:
+                tile = room[pos]
+                if tile not in self.steps:
+                    raise KeyError(f"Neznámy symbol miestnosti: {tile!r}")
+                if d not in self.steps[tile]:
+                    raise KeyError(f"Chýbajúci smer {d} pre symbol {tile!r}")
+                for e, c in self.steps[tile][d].items():
+                    todo.append((pos + e, -e, cost + c))
+
+        return {
+            e: dist[(p + e, -e)]
+            for e, p in self.doors.items()
+            if (p + e, -e) in dist
+        }
+
+    def solve_all_sections(self, expansions=9):
+        cls = type(self)
+        self.read_plan()
+
+        self.steps = {".": {d: {e: 1 for e in cls.DIRS if e != d} for d in cls.DIRS}}
+
+        for rooms in [self.muns] + [self.recs] * expansions:
+            self.steps = {
+                r: {d: self._flatten(rooms[r], d) for d in cls.DIRS}
+                for r in rooms
+            }
+
+        self.result = self.steps["T"][cls.L][cls.R] - 1
+        return self.result
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -1338,6 +1445,10 @@ def __main__():
     print(f"Minimum cost for sprawling warehouse: {sprawling_warehouse.result}")
     sprawling_warehouse.solve_part2()
     print(f"Part 2 solution for sprawling warehouse: {sprawling_warehouse.number_of_locations}")
+
+    unfathomable_workshop = UnfathomableWorkshop()
+    unfathomable_workshop.solve_all_sections()
+    print(f"Result for unfathomable workshop: {unfathomable_workshop.result}")
 
 
 if __name__ == "__main__":
