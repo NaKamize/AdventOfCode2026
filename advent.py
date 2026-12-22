@@ -1,7 +1,9 @@
 from collections import Counter, deque, namedtuple
 from copy import deepcopy
 from dataclasses import dataclass
+import heapq
 from z3 import Or, Real, Solver, sat, unsat
+from scipy.optimize import linear_sum_assignment
 import math
 
 
@@ -755,7 +757,6 @@ class MainboardTraces:
     def _clone_state(
         kinds: list[list[str]], sides: list[list[list[bool | None]]]
     ) -> tuple[list[list[str]], list[list[list[bool | None]]]]:
-        # Rýchlejšie než deepcopy: len 2D zoznamy a 4-prvkové listy
         k_copy = [row[:] for row in kinds]
         s_copy = [[cell[:] for cell in row] for row in sides]
         return k_copy, s_copy
@@ -1013,6 +1014,139 @@ class MainboardTraces:
         return self.part2_time
 
 
+class IcyExpanse:
+    def __init__ (self):
+        self.regions = []
+        self.min_cost = 0
+        self.broadcast_cost = 0
+
+    def read_plan(self):
+        with open("puzzles/day10") as f:
+            self.regions = f.read().strip().split("\n\n")
+
+    def bfs(self, grid, start, shelters):
+        rows, cols = len(grid), len(grid[0])
+        dist = {start: 0}
+        queue = deque([start])
+
+        while queue:
+            r, c = queue.popleft()
+            for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols and grid[nr][nc] != '#' and (nr, nc) not in dist:
+                    dist[(nr, nc)] = dist[(r, c)] + 1
+                    queue.append((nr, nc))
+
+        return [dist.get(s, float('inf')) for s in shelters]
+
+    def solve_region(self, region_str):
+        grid = [list(line) for line in region_str.strip().splitlines()]
+        robots = []
+        shelters = []
+
+        for r, row in enumerate(grid):
+            for c, ch in enumerate(row):
+                if ch == '@':
+                    robots.append((r, c))
+                elif ch == 'S':
+                    shelters.append((r, c))
+
+        cost_matrix = [self.bfs(grid, robot, shelters) for robot in robots]
+
+        row_ind, col_ind = linear_sum_assignment(cost_matrix)
+        return sum(cost_matrix[r][c] for r, c in zip(row_ind, col_ind))
+
+    def solve_all_regions(self):
+        solution = [self.solve_region(region) for region in self.regions]
+        self.min_cost = math.prod(solution)
+
+    def precompute_shelter_dists(self, grid, shelters):
+        rows, cols = len(grid), len(grid[0])
+        dist = {}
+        queue = deque()
+        for s in shelters:
+            dist[s] = 0
+            queue.append(s)
+
+        while queue:
+            r, c = queue.popleft()
+            for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols and grid[nr][nc] != '#' and (nr, nc) not in dist:
+                    dist[(nr, nc)] = dist[(r, c)] + 1
+                    queue.append((nr, nc))
+        return dist
+
+    def apply_move(self, positions, dr, dc, grid, rows, cols):
+        pos_set = set(positions)
+        desired = {}
+        for r, c in positions:
+            nr, nc = r + dr, c + dc
+            if 0 <= nr < rows and 0 <= nc < cols and grid[nr][nc] != '#':
+                desired[(r, c)] = (nr, nc)
+            else:
+                desired[(r, c)] = (r, c)
+
+        changed = True
+        while changed:
+            changed = False
+            stationary = {p for p, target in desired.items() if p == target}
+            for p, target in list(desired.items()):
+                if p != target and target in stationary:
+                    desired[p] = p
+                    changed = True
+
+        return tuple(sorted(desired.values()))
+
+    def solve_region_broadcast(self, region_str):
+        grid = [list(line) for line in region_str.strip().splitlines()]
+        rows, cols = len(grid), len(grid[0])
+        robots = []
+        shelters = set()
+
+        for r, row in enumerate(grid):
+            for c, ch in enumerate(row):
+                if ch == '@':
+                    robots.append((r, c))
+                elif ch == 'S':
+                    shelters.add((r, c))
+
+        dist_map = self.precompute_shelter_dists(grid, shelters)
+        start_state = tuple(sorted(robots))
+
+        def heuristic(state):
+            return max(dist_map.get(pos, float('inf')) for pos in state)
+
+        pq = [(heuristic(start_state), 0, start_state)]
+        visited = {start_state: 0}
+
+        while pq:
+            f, g, state = heapq.heappop(pq)
+
+            if visited.get(state, float('inf')) < g:
+                continue
+
+            if all(pos in shelters for pos in state):
+                return g
+
+            for dr, dc in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                next_state = self.apply_move(state, dr, dc, grid, rows, cols)
+                if next_state == state:
+                    continue
+                ng = g + 1
+                if ng < visited.get(next_state, float('inf')):
+                    visited[next_state] = ng
+                    nf = ng + heuristic(next_state)
+                    heapq.heappush(pq, (nf, ng, next_state))
+
+        raise ValueError("No solution found for region")
+
+    def run_solve_region_broadcast(self):
+        solution = [self.solve_region_broadcast(region_str) for region_str in self.regions]
+        self.broadcast_cost = math.prod(solution)
+
+
+
 def __main__():
     dusty_shed = DustyShed()
     dusty_shed.three_most_common()
@@ -1067,9 +1201,15 @@ def __main__():
     mainboard_traces.read_board()
     mainboard_traces.solve_part1()
     print(f"Part 1 solution: {mainboard_traces.part1_time}")
-    mainboard_traces.solve_part2()
+    #mainboard_traces.solve_part2()
     print(f"Part 2 solution: {mainboard_traces.part2_time}")
 
+    icy_expanse = IcyExpanse()
+    icy_expanse.read_plan()
+    icy_expanse.solve_all_regions()
+    print(f"Minimum cost for icy expanse: {icy_expanse.min_cost}")
+    icy_expanse.run_solve_region_broadcast()
+    print(f"Broadcast cost for icy expanse: {icy_expanse.broadcast_cost}")
 
 
 if __name__ == "__main__":
