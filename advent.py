@@ -2,6 +2,7 @@ from collections import Counter, deque, namedtuple
 from copy import deepcopy
 from dataclasses import dataclass
 import heapq
+import re
 from z3 import Or, Real, Solver, sat, unsat
 from scipy.optimize import linear_sum_assignment
 import math
@@ -1146,6 +1147,126 @@ class IcyExpanse:
         self.broadcast_cost = math.prod(solution)
 
 
+class SprawlingWarehouse:
+    def __init__(self):
+        self.plan = []
+        self.result = 2026
+        self.number_of_locations = 0
+
+    def read_plan(self):
+        with open("puzzles/day11") as f:
+            self.plan = [
+                line.strip() for line in f
+            ]
+
+    def solve_all_sections(self):
+        self.read_plan()
+
+        LINE_RE = re.compile(r"^acc = (?P<op>acc \+ -?\d+|-?\d+ - acc)(?: if acc (?P<cmp>[<>]) (?P<val>-?\d+))?$")
+
+        for raw in self.plan:
+            line = raw.strip()
+            if not line:
+                continue
+
+            m = LINE_RE.match(line)
+            if not m:
+                raise ValueError(f"Neznámy riadok: {line}")
+
+            op = m.group("op")
+            cmp_op = m.group("cmp")
+            val = m.group("val")
+
+            if cmp_op is not None:
+                target = int(val)
+                if cmp_op == "<" and not (self.result < target):
+                    continue
+                if cmp_op == ">" and not (self.result > target):
+                    continue
+
+            if op.startswith("acc + "):
+                self.result += int(op.split("+", 1)[1])
+            else:
+                x = int(op.split(" - ", 1)[0].strip())
+                self.result = x - self.result
+
+    @staticmethod
+    def _normalize_intervals(intervals):
+        valid = [(lo, hi) for lo, hi in intervals if lo <= hi]
+        if not valid:
+            return []
+        valid.sort(key=lambda iv: (iv[0], iv[1]))
+        merged = [valid[0]]
+        for lo, hi in valid[1:]:
+            p_lo, p_hi = merged[-1]
+            if math.isfinite(p_hi) and math.isfinite(lo) and lo <= p_hi + 1:
+                merged[-1] = (p_lo, max(p_hi, hi))
+            elif lo <= p_hi:
+                merged[-1] = (p_lo, max(p_hi, hi))
+            else:
+                merged.append((lo, hi))
+        return merged
+
+    def _intersect_intervals(self, intervals, lo, hi):
+        return self._normalize_intervals([
+            (max(a_lo, lo), min(a_hi, hi))
+            for a_lo, a_hi in intervals
+            if max(a_lo, lo) <= min(a_hi, hi)
+        ])
+
+    def _invert_op_intervals(self, intervals, op):
+        if op.startswith("acc + "):
+            x = int(op.split("+", 1)[1])
+            return self._normalize_intervals([(lo - x, hi - x) for lo, hi in intervals])
+        x = int(op.split(" - ", 1)[0].strip())
+        return self._normalize_intervals([(x - hi, x - lo) for lo, hi in intervals])
+
+    def solve_part2_intervals(self, target_value=2026):
+        if not self.plan:
+            self.read_plan()
+
+        line_re = re.compile(
+            r"^acc = (?P<op>acc \+ -?\d+|-?\d+ - acc)(?: if acc (?P<cmp>[<>]) (?P<val>-?\d+))?$"
+        )
+        intervals = [(float(target_value), float(target_value))]
+
+        for raw in reversed(self.plan):
+            line = raw.strip()
+            if not line:
+                continue
+
+            m = line_re.match(line)
+            if not m:
+                raise ValueError(f"Neznámy riadok: {line}")
+
+            op = m.group("op")
+            cmp_op = m.group("cmp")
+            val = m.group("val")
+
+            if cmp_op is None:
+                intervals = self._invert_op_intervals(intervals, op)
+                continue
+
+            y = int(val)
+            if cmp_op == "<":
+                taken_cond = (-math.inf, float(y - 1))
+                skipped_cond = (float(y), math.inf)
+            else:
+                taken_cond = (float(y + 1), math.inf)
+                skipped_cond = (-math.inf, float(y))
+
+            from_taken = self._intersect_intervals(self._invert_op_intervals(intervals, op), *taken_cond)
+            from_skipped = self._intersect_intervals(intervals, *skipped_cond)
+            intervals = self._normalize_intervals(from_taken + from_skipped)
+
+        return intervals
+
+    def solve_part2(self, target_value=2026):
+        intervals = self.solve_part2_intervals(target_value=target_value)
+        for lo, hi in intervals:
+            self.number_of_locations += int(hi - lo + 1)
+        return self.number_of_locations
+
 
 def __main__():
     dusty_shed = DustyShed()
@@ -1210,6 +1331,13 @@ def __main__():
     print(f"Minimum cost for icy expanse: {icy_expanse.min_cost}")
     icy_expanse.run_solve_region_broadcast()
     print(f"Broadcast cost for icy expanse: {icy_expanse.broadcast_cost}")
+
+    sprawling_warehouse = SprawlingWarehouse()
+    sprawling_warehouse.read_plan()
+    sprawling_warehouse.solve_all_sections()
+    print(f"Minimum cost for sprawling warehouse: {sprawling_warehouse.result}")
+    sprawling_warehouse.solve_part2()
+    print(f"Part 2 solution for sprawling warehouse: {sprawling_warehouse.number_of_locations}")
 
 
 if __name__ == "__main__":
